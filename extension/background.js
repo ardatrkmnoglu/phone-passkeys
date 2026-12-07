@@ -19,10 +19,117 @@ const ERROR_LINGER_MS = 7000;
 const NATIVE_DISCONNECT_GRACE_MS = 1500;
 const SETUP_URL = browser.runtime.getURL('setup.html');
 const SETUP_THROTTLE_MS = 60 * 1000;
+// A request without a fresh user gesture waits this long for approval from the
+// toolbar popup before it is rejected.
+const CONSENT_TIMEOUT_MS = 2 * 60 * 1000;
+// After a dialog ends without a credential, further requests from the same
+// origin need approval from the toolbar popup for this long, so a page that
+// retries in a loop cannot keep reopening the window.
+const COOLDOWN_MS = 15 * 1000;
+const BADGE_COLOR = '#d93025';
 
 let active = null;   // request currently being served
 let current = null;  // most recent request (kept so the dialog can show a final error)
 let setupShownAt = 0;
+const cooldownUntil = new Map(); // origin -> timestamp (ms)
+
+// ------------------------------------------------------- site permissions
+//
+// The content scripts are not declared in manifest.json. They are registered
+// here, only for the sites the user enabled ("allowlist" mode) or for every
+// site if the user opted into "all" mode. On every other site nothing from
+// this extension runs, so pages cannot detect it (no patched
+// navigator.credentials, no changed PublicKeyCredential capabilities).
+
+const SCRIPT_IDS = ['phone-passkeys-bridge', 'phone-passkeys-page'];
+const DEFAULT_SETTINGS = { mode: 'allowlist', sites: [] };
+
+// Only origins WebAuthn can run on: https, or http://localhost for development.
+function isSupportedOrigin(origin) {
+  return typeof origin === 'string'
+    && (origin.startsWith('https://') || /^http:\/\/localhost(:\d+)?$/.test(origin));
+}
+
+async function getSettings() {
+  const stored = await browser.storage.local.get(DEFAULT_SETTINGS);
+  const sites = Array.isArray(stored.sites)
+    ? [...new Set(stored.sites.map(originOf).filter(isSupportedOrigin))].sort()
+    : [];
+  return { mode: stored.mode === 'all' ? 'all' : 'allowlist', sites };
+}
+
+// Match patterns cannot carry a port; a hostname pattern covers every port.
+function matchPatterns(settings) {
+  if (settings.mode === 'all') return ['<all_urls>'];
+  return [...new Set(settings.sites.map((origin) => {
+    const u = new URL(origin);
+    return `${u.protocol}//${u.hostname}/*`;
+  }))];
+}
+
+async function syncContentScripts() {
+  const settings = await getSettings();
+  const matches = matchPatterns(settings);
+  const registered = await browser.scripting.getRegisteredContentScripts({ ids: SCRIPT_IDS });
+  if (registered.length) {
+    await browser.scripting.unregisterContentScripts({ ids: registered.map((s) => s.id) });
+  }
+  if (!matches.length) {
+    log('no sites enabled; content scripts unregistered');
+    return;
+  }
+  // persistAcrossSessions is false: the persistent background page runs this
+  // again on every browser start, from the settings in storage.
+  await browser.scripting.registerContentScripts([
+    {
+      id: SCRIPT_IDS[0], js: ['bridge.js'], matches,
+      runAt: 'document_start', allFrames: true, persistAcrossSessions: false,
+    },
+    {
+      id: SCRIPT_IDS[1], js: ['page.js'], matches,
+      runAt: 'document_start', allFrames: true, world: 'MAIN', persistAcrossSessions: false,
+    },
+  ]);
+  log(`content scripts registered for ${settings.mode === 'all' ? 'all sites' : matches.join(', ')}`);
+}
+
+// Serialise syncs so overlapping storage changes cannot interleave the
+// unregister/register pairs (which would leave page.js registered twice).
+let syncChain = Promise.resolve();
+function scheduleSync() {
+  syncChain = syncChain.then(syncContentScripts).catch((e) => log('content script sync failed', e));
+  return syncChain;
+}
+
+browser.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && (changes.mode || changes.sites)) scheduleSync();
+});
+scheduleSync();
+
+async function setSiteEnabled(origin, enabled) {
+  origin = originOf(origin);
+  if (!isSupportedOrigin(origin)) throw new Error('Passkeys only work on https sites (or http://localhost).');
+  const settings = await getSettings();
+  const sites = new Set(settings.sites);
+  if (enabled) sites.add(origin); else sites.delete(origin);
+  await browser.storage.local.set({ sites: [...sites].sort() });
+  await scheduleSync();
+  return getSettings();
+}
+
+async function setMode(mode) {
+  await browser.storage.local.set({ mode: mode === 'all' ? 'all' : 'allowlist' });
+  await scheduleSync();
+  return getSettings();
+}
+
+// ------------------------------------------------------------- badge
+
+function setBadge(req, on) {
+  if (req.tabId == null) return;
+  browser.browserAction.setBadgeText({ text: on ? '1' : '', tabId: req.tabId }).catch(() => {});
+  if (on) browser.browserAction.setBadgeBackgroundColor({ color: BADGE_COLOR, tabId: req.tabId }).catch(() => {});
+}
 
 function log(...args) {
   console.log('[phone-passkeys]', ...args);
@@ -76,11 +183,43 @@ async function openSetup(force) {
   }
 }
 
-browser.runtime.onMessage.addListener((msg) => {
+// Only the extension's own pages (popup, setup) may change settings or answer
+// a pending request; content scripts run with the page's URL and are refused.
+function fromExtensionPage(sender) {
+  return !!(sender && sender.id === browser.runtime.id
+    && typeof sender.url === 'string' && sender.url.startsWith(browser.runtime.getURL('')));
+}
+
+function pendingSummary() {
+  const req = active;
+  if (!req || req.state !== 'awaiting-consent') return null;
+  return { cmd: req.cmd, rpId: req.rpId, origin: req.origin, tabId: req.tabId, reason: req.consentReason };
+}
+
+browser.runtime.onMessage.addListener((msg, sender) => {
   if (!msg || typeof msg !== 'object') return undefined;
-  if (msg.type === 'hostStatus') return pingHost();
-  if (msg.type === 'openSetup') return openSetup(true).then(() => true);
-  return undefined;
+  if (!fromExtensionPage(sender)) return undefined;
+  switch (msg.type) {
+    case 'hostStatus': return pingHost();
+    case 'openSetup': return openSetup(true).then(() => true);
+    case 'getSettings': return getSettings();
+    case 'setSiteEnabled': return setSiteEnabled(msg.origin, !!msg.enabled);
+    case 'setMode': return setMode(msg.mode);
+    case 'getPending': return Promise.resolve(pendingSummary());
+    case 'approvePending': {
+      const req = active;
+      if (!req || req.state !== 'awaiting-consent') return Promise.resolve(false);
+      launch(req);
+      return Promise.resolve(true);
+    }
+    case 'denyPending': {
+      const req = active;
+      if (!req || req.state !== 'awaiting-consent') return Promise.resolve(false);
+      finish(req, errorReply('NotAllowedError', 'The request was denied.'), { dismissed: true });
+      return Promise.resolve(true);
+    }
+    default: return undefined;
+  }
 });
 
 // ------------------------------------------------------------ page requests
@@ -124,7 +263,9 @@ async function startRequest(port, msg) {
     topOrigin: crossOrigin ? topOrigin : null,
     rpId,
     requestPort: port,
+    tabId: sender.tab ? sender.tab.id : null,
     tabWindowId: sender.tab ? sender.tab.windowId : null,
+    publicKey,
     nativePort: null,
     dialogWindowId: null,
     dialogPort: null,
@@ -134,10 +275,42 @@ async function startRequest(port, msg) {
     done: false,
     lingering: false,
     hostResponded: false,
+    launched: false,
+    consentTimer: null,
+    consentReason: null,
   };
   active = req;
   current = req;
   log(`start ${req.cmd} for ${rpId} (${origin}${crossOrigin ? ' in ' + topOrigin : ''})`);
+
+  // Pop-up guard. `activated` is read by bridge.js in the extension's isolated
+  // world, so the page cannot fake it. Without a fresh click/keypress, or right
+  // after the user dismissed a dialog for this origin, no window is opened:
+  // the request waits for approval from the toolbar popup (badge on the icon).
+  const now = Date.now();
+  for (const [o, until] of cooldownUntil) if (until <= now) cooldownUntil.delete(o);
+  const coolingDown = (cooldownUntil.get(origin) || 0) > now;
+  if (msg.activated !== true || coolingDown) {
+    req.state = 'awaiting-consent';
+    req.consentReason = coolingDown ? 'cooldown' : 'no-gesture';
+    setBadge(req, true);
+    req.consentTimer = setTimeout(() => {
+      finish(req, errorReply('NotAllowedError', 'The operation either timed out or was not allowed.'));
+    }, CONSENT_TIMEOUT_MS);
+    log(`waiting for approval from the toolbar (${req.consentReason})`);
+    return;
+  }
+  launch(req);
+}
+
+// Starts the native host and opens the QR dialog for a request.
+async function launch(req) {
+  if (req.done || req.launched) return;
+  req.launched = true;
+  req.state = 'starting';
+  if (req.consentTimer) { clearTimeout(req.consentTimer); req.consentTimer = null; }
+  setBadge(req, false);
+  const { origin, publicKey } = req;
 
   let native;
   try {
@@ -223,6 +396,15 @@ function finish(req, reply, opts = {}) {
   if (req.done) return;
   req.done = true;
   if (active === req) active = null;
+  if (req.consentTimer) { clearTimeout(req.consentTimer); req.consentTimer = null; }
+  setBadge(req, false);
+
+  // A dialog that ended without a credential (cancelled, declined, timed out,
+  // aborted by the page), or a denied approval: hold this origin's next
+  // requests behind the toolbar approval for a while.
+  if (reply && reply.error && (req.launched || opts.dismissed)) {
+    cooldownUntil.set(req.origin, Date.now() + COOLDOWN_MS);
+  }
 
   if (reply) {
     try { req.requestPort.postMessage(reply); } catch (e) { /* page went away */ }
@@ -245,7 +427,8 @@ function finish(req, reply, opts = {}) {
     closeDialog(req);
   }
 
-  if (req.tabWindowId != null) {
+  // Only hand focus back if we took it (a dialog was opened).
+  if (req.launched && req.tabWindowId != null) {
     browser.windows.update(req.tabWindowId, { focused: true }).catch(() => {});
   }
 }

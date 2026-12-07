@@ -1,5 +1,17 @@
 # Phone Passkeys for Zen / Firefox on Linux
 
+> **Fork notes (arda/privacy-and-popup-guard)**
+> - The content scripts only run on sites you turn on from the toolbar popup
+>   (or on all sites if you opt in). Elsewhere nothing is injected, so sites
+>   cannot detect the extension. The `window.__phonePasskeysInstalled` marker is gone.
+> - A passkey request opens the QR window only right after a click or key press
+>   on the page. Otherwise, or for 15 s after you close a dialog for that site,
+>   it waits behind a badge on the toolbar icon until you approve it in the popup.
+> - Extension ID is `phone-passkeys-fork@arda.local`; `install.sh` copies the host
+>   to `~/.local/bin` and registers it for that ID. Sign with
+>   `web-ext sign --channel=unlisted` to install in Firefox release.
+
+
 Sign in with the passkeys on your phone or tablet by scanning a QR code, the way
 Chrome's "Use your phone or tablet" option works. Firefox (and therefore Zen)
 on Linux does not implement the WebAuthn *hybrid* transport (caBLE), so sites

@@ -16,12 +16,16 @@ done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOST_NAME="phone_passkeys_host"
-EXT_ID="phone-passkeys@zen-extensions.local"
-BIN="$ROOT/host/target/release/phone-passkeys-host"
+EXT_ID="phone-passkeys-fork@arda.local"
+BUILT="$ROOT/host/target/release/phone-passkeys-host"
+# Installed copy, so the registration survives `cargo clean` or moving the repo.
+BIN="${XDG_BIN_HOME:-$HOME/.local/bin}/phone-passkeys-host"
 XPI="$ROOT/dist/phone-passkeys.xpi"
 
 echo "==> Building the native host (release)"
 cargo build --release --manifest-path "$ROOT/host/Cargo.toml"
+install -Dm755 "$BUILT" "$BIN"
+echo "    installed $BIN"
 
 echo "==> Registering the native messaging host"
 # Zen (like Firefox) reads user-level native messaging manifests from ~/.mozilla.
@@ -55,6 +59,12 @@ cat <<MSG
 
 Done.
 
+Firefox (release) only installs signed add-ons. Sign this build as an unlisted
+add-on with your own addons.mozilla.org API key (free, automatic review):
+  npx web-ext sign --channel=unlisted --source-dir "$ROOT/extension" \
+      --api-key=\$AMO_JWT_ISSUER --api-secret=\$AMO_JWT_SECRET
+then open the signed .xpi from web-ext-artifacts/ in Firefox.
+
 Next steps in Zen:
   1. Open about:config and set  xpinstall.signatures.required  to  false
      (Zen is built without the signing requirement, so this pref is honoured).
@@ -62,7 +72,8 @@ Next steps in Zen:
      For development you can instead use about:debugging > This Zen > Load Temporary Add-on
      and pick  $ROOT/extension/manifest.json
   3. Click the toolbar icon: it should report that the native host is installed and Bluetooth is available.
-  4. Try it: https://webauthn.io  -> Register / Authenticate.
+  4. Try it: open https://webauthn.io, click the toolbar icon, choose "Turn on for webauthn.io",
+     then Register / Authenticate. (The extension only runs on sites you turn it on for.)
 
 Browser-free check of the host (shows the QR code in the terminal):
   $ROOT/tools/host-smoke-test.py --wait 120

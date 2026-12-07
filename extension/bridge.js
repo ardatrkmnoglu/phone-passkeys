@@ -42,7 +42,19 @@
         ports.delete(requestId);
         respond(requestId, { error: { name: 'NotAllowedError', message: 'Phone Passkeys: the extension disconnected before the request finished.' } });
       });
-      port.postMessage({ type: 'start', requestId, cmd: data.cmd === 'create' ? 'create' : 'get', publicKey: data.publicKey });
+      // Read here, in the isolated world, where the page cannot redefine
+      // navigator.userActivation. Transient activation lasts a few seconds
+      // after a click or key press, which covers the usual "click, fetch a
+      // challenge, call get()" flow.
+      const ua = navigator.userActivation;
+      const activated = !!(ua && ua.isActive);
+      port.postMessage({
+        type: 'start',
+        requestId,
+        cmd: data.cmd === 'create' ? 'create' : 'get',
+        publicKey: data.publicKey,
+        activated,
+      });
     } else if (data.type === CANCEL) {
       const port = ports.get(String(data.requestId));
       if (port) {

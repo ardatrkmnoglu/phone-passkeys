@@ -16,9 +16,10 @@
   if (!window.isSecureContext) return;
   if (typeof CredentialsContainer === 'undefined' || typeof PublicKeyCredential === 'undefined') return;
 
-  const MARK = '__phonePasskeysInstalled';
-  if (Object.prototype.hasOwnProperty.call(window, MARK)) return;
-  Object.defineProperty(window, MARK, { value: true });
+  // No marker on `window`: any global we leave behind lets every page detect
+  // the extension. The background script registers this file exactly once per
+  // match pattern set, and only for sites the user enabled, so it cannot run
+  // twice in one document.
 
   // When true, PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable()
   // resolves true so that sites offer passkey sign-in / passkey creation even
