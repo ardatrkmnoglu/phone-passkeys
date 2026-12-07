@@ -11,7 +11,7 @@
 //!   {"type":"cancel","id":"…"}
 //!
 //! host -> browser:
-//!   {"type":"pong","version":"…","bluetooth":true|false}
+//!   {"type":"pong","version":"…","bluetooth":true|false,"sandbox":"…","sandboxed":true|false}
 //!   {"type":"qr","id":"…","fido":"FIDO:/…","svg":"<svg…>"}
 //!   {"type":"state","id":"…","state":"waiting"|"connecting"|"connected"|"restarting","detail":"…"?}
 //!   {"type":"result","id":"…","credential":{…WebAuthn JSON credential…}}
@@ -22,6 +22,7 @@
 mod ceremony;
 mod messaging;
 mod qr;
+mod sandbox;
 mod suffix_list;
 
 use std::sync::Arc;
@@ -42,13 +43,30 @@ struct Active {
     handle: tokio::task::JoinHandle<()>,
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--sandbox-selftest") {
+        std::process::exit(sandbox::selftest());
+    }
+
+    // Everything that needs the home directory happens before the sandbox:
+    // the debug-log switch and file are opened in init_logging().
     init_logging();
     info!(version = env!("CARGO_PKG_VERSION"), pid = std::process::id(), "phone-passkeys-host starting");
-
-    let writer = Arc::new(Writer::new());
     let psl: Arc<dyn PublicSuffixList> = Arc::from(suffix_list::load());
+
+    // Landlock only covers the calling thread and what it creates afterwards,
+    // so the sandbox goes on before the tokio runtime spawns its workers.
+    let sandbox = sandbox::apply();
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("failed to start the tokio runtime");
+    runtime.block_on(run(psl, sandbox));
+}
+
+async fn run(psl: Arc<dyn PublicSuffixList>, sandbox: sandbox::Status) {
+    let writer = Arc::new(Writer::new());
     let mut incoming = messaging::spawn_stdin_reader();
     let (done_tx, mut done_rx) = mpsc::channel::<String>(4);
     let mut active: Option<Active> = None;
@@ -60,7 +78,7 @@ async fn main() {
                     info!("stdin closed, shutting down");
                     break;
                 }
-                Some(v) => handle_message(v, &writer, &psl, &done_tx, &mut active).await,
+                Some(v) => handle_message(v, &writer, &psl, &sandbox, &done_tx, &mut active).await,
             },
             Some(finished) = done_rx.recv() => {
                 if active.as_ref().map(|a| a.id == finished).unwrap_or(false) {
@@ -81,6 +99,7 @@ async fn handle_message(
     v: Value,
     writer: &Arc<Writer>,
     psl: &Arc<dyn PublicSuffixList>,
+    sandbox: &sandbox::Status,
     done_tx: &mpsc::Sender<String>,
     active: &mut Option<Active>,
 ) {
@@ -92,6 +111,8 @@ async fn handle_message(
                 "type": "pong",
                 "version": env!("CARGO_PKG_VERSION"),
                 "bluetooth": bluetooth,
+                "sandbox": sandbox.summary,
+                "sandboxed": sandbox.enforced,
             }));
         }
         "start" => {

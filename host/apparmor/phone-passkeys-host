@@ -1,0 +1,52 @@
+# vim:syntax=apparmor
+# AppArmor profile for the Phone Passkeys native messaging host.
+#
+# Second, independent layer next to the host's own Landlock sandbox: the
+# kernel applies this profile to whatever binary sits at the attachment path,
+# so it holds even if the binary itself is compromised or replaced.
+#
+# Installed by install-apparmor.sh, which copies the host to the root-owned
+# path below and loads this profile (complain mode first, then enforce).
+
+abi <abi/4.0>,
+
+include <tunables/global>
+
+profile phone-passkeys-host /usr/local/lib/phone-passkeys/phone-passkeys-host flags=(complain) {
+  include <abstractions/base>
+  include <abstractions/nameservice>   # DNS: nsswitch, resolv.conf, systemd-resolved
+  include <abstractions/ssl_certs>     # TLS roots for rustls-native-certs
+  include <abstractions/dbus-strict>   # D-Bus system bus socket + Hello/AddMatch
+
+  # The binary itself; no other program may be executed.
+  /usr/local/lib/phone-passkeys/phone-passkeys-host mr,
+
+  # Network: HTTPS to the caBLE tunnel server and /.well-known/webauthn, DNS.
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+  network netlink raw,                 # getaddrinfo(AI_ADDRCONFIG)
+
+  # Bluetooth through BlueZ over D-Bus: method calls to org.bluez only.
+  dbus send bus=system peer=(name=org.bluez),
+  dbus receive bus=system,
+
+  # Read-only data.
+  /usr/share/publicsuffix/{,**} r,
+  /etc/machine-id r,
+  /var/lib/dbus/machine-id r,
+  @{PROC}/@{pid}/{cgroup,mountinfo,stat} r,
+  @{sys}/fs/cgroup/{,**} r,
+  @{sys}/devices/system/cpu/{,**} r,
+
+  # Switches (debug log, no-sandbox) and the optional debug log.
+  owner @{HOME}/.config/phone-passkeys/{,*} r,
+  owner @{HOME}/.cache/phone-passkeys/{,**} rwk,
+
+  # Firefox stops the host when the extension disconnects.
+  signal (receive) set=(term, kill, int, hup) peer=firefox,
+  signal (receive) set=(term, kill, int, hup) peer=unconfined,
+
+  include if exists <local/phone-passkeys-host>
+}

@@ -7,6 +7,12 @@
 > - A passkey request opens the QR window only right after a click or key press
 >   on the page. Otherwise, or for 15 s after you close a dialog for that site,
 >   it waits behind a badge on the toolbar icon until you approve it in the popup.
+> - The native host sandboxes itself with Landlock before it starts any thread:
+>   read-only access to system files it needs, D-Bus/resolver sockets, TCP
+>   connect to ports 443 and 53 only, no exec, no access to your home directory.
+>   `phone-passkeys-host --sandbox-selftest` checks it; the popup shows the status.
+>   `install-apparmor.sh` adds an AppArmor profile as a second layer (installs a
+>   root-owned copy of the host to /usr/local/lib/phone-passkeys).
 > - Extension ID is `phone-passkeys-fork@arda.local`; `install.sh` copies the host
 >   to `~/.local/bin` and registers it for that ID. Sign with
 >   `web-ext sign --channel=unlisted` to install in Firefox release.

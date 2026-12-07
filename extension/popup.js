@@ -14,6 +14,12 @@ browser.runtime.sendNativeMessage('phone_passkeys_host', { type: 'ping' }).then(
   const bt = reply && reply.bluetooth;
   setStatus(bt ? 'ok' : 'bad',
     `Native host v${reply && reply.version ? reply.version : '?'} is installed. Bluetooth: ${bt ? 'available' : 'not available (needed to confirm the phone is nearby)'}.`);
+  if (reply && reply.sandbox) {
+    const sb = document.createElement('div');
+    sb.className = reply.sandboxed ? 'ok' : 'bad';
+    sb.textContent = `Sandbox: ${reply.sandbox}`;
+    status.appendChild(sb);
+  }
 }).catch((err) => {
   setStatus('bad', `Native host not reachable (${err && err.message}). Run install.sh from the project folder and restart the browser.`);
 });
