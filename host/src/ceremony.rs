@@ -238,6 +238,7 @@ async fn attempt(
         .channel(ChannelSettings::default())
         .await
         .map_err(|e| Outcome::Retry(format!("could not open the hybrid channel: {e}")))?;
+    let attempt_started = Instant::now();
     let forwarder = tokio::spawn(forward_updates(
         channel.get_ux_update_receiver(),
         id.to_string(),
@@ -295,6 +296,7 @@ async fn attempt(
         }
     };
 
+    info!(elapsed_ms = attempt_started.elapsed().as_millis() as u64, "hybrid attempt finished");
     // Always shut the tunnel down cleanly so the phone does not show an error.
     channel.close().await;
     forwarder.abort();
@@ -310,10 +312,14 @@ async fn forward_updates(
     id: String,
     writer: Arc<Writer>,
 ) {
+    // Time since the QR code went up, to see which phase of the hybrid flow
+    // takes long (BLE advert detection vs. tunnel connection vs. the phone).
+    let started = Instant::now();
     loop {
         match rx.recv().await {
             Ok(HybridUxUpdate::PxpUpdate(update)) => {
-                info!(?update, "hybrid transport update");
+                let elapsed_ms = started.elapsed().as_millis() as u64;
+                info!(?update, elapsed_ms, "hybrid transport update");
                 #[allow(unreachable_patterns)]
                 match update {
                     PxpUpdate::ProximityCheck => send_state(&writer, &id, "waiting", None),

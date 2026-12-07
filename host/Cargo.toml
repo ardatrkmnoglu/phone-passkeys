@@ -29,3 +29,5 @@ strip = true
 # see vendor/libwebauthn/UPSTREAM_COMMIT and VENDOR.md.
 [patch.crates-io]
 libwebauthn = { path = "vendor/libwebauthn" }
+# LE-only BLE discovery (see vendor/btleplug/PHONE_PASSKEYS_PATCH.md).
+btleplug = { path = "vendor/btleplug" }
