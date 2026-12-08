@@ -98,7 +98,7 @@ where Firefox's own WebAuthn handles requests.
 ### Quick install (this fork)
 
 ```sh
-git clone https://github.com/YOUR_GITHUB_USER/phone-passkeys.git
+git clone https://github.com/ardatrkmnoglu/phone-passkeys.git
 cd phone-passkeys
 ./install.sh --host-only                    # builds the host (cargo --locked)
 ./install-apparmor.sh --enforce             # root-owned copy + AppArmor profile

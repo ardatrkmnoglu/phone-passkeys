@@ -1,2 +1,3 @@
 host/target/
 dist/
+.amo-upload-uuid

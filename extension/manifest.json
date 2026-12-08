@@ -2,8 +2,8 @@
   "manifest_version": 2,
   "name": "Phone Passkeys",
   "version": "1.0.0",
-  "description": "Use passkeys stored on your phone or tablet by scanning a QR code (WebAuthn hybrid transport) in Zen and Firefox on Linux.",
-  "homepage_url": "https://github.com/Victorohrn/phone-passkeys",
+  "description": "Sign in with the passkeys on your phone by scanning a QR code, on Linux. Runs only on sites you choose; the native helper is sandboxed with Landlock, seccomp and AppArmor.",
+  "homepage_url": "https://github.com/ardatrkmnoglu/phone-passkeys",
   "browser_specific_settings": {
     "gecko": {
       "id": "phone-passkeys-fork@arda.local",
