@@ -78,19 +78,24 @@ pub struct Status {
     pub enforced: bool,
 }
 
-/// `~/.config/phone-passkeys/no-sandbox` turns the sandbox off, for
-/// troubleshooting only. Writing that file already requires the same access
-/// an attacker would need to replace the host, so it adds no new hole.
-fn disabled_by_user() -> bool {
-    let Some(home) = std::env::var_os("HOME") else { return false };
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(home).join(".config"));
-    config.join("phone-passkeys").join("no-sandbox").exists()
+/// Landlock, then seccomp (unless the user turned the sandbox off). The
+/// status line covers both; `enforced` is about Landlock, the layer that keeps
+/// the home directory out of reach.
+pub fn apply_all(mode: crate::config::SeccompMode) -> Status {
+    let landlock = apply();
+    if crate::config::sandbox_disabled() {
+        return landlock;
+    }
+    let seccomp = crate::seccomp::apply(mode);
+    if seccomp.active { info!(summary = %seccomp.summary, "seccomp filter applied") } else { warn!(summary = %seccomp.summary, "seccomp filter not applied") }
+    Status { summary: format!("{} · {}", landlock.summary, seccomp.summary), enforced: landlock.enforced }
 }
 
 pub fn apply() -> Status {
-    if disabled_by_user() {
+    // `~/.config/phone-passkeys/no-sandbox` turns the sandbox off, for
+    // troubleshooting only. Writing that file already requires the same access
+    // an attacker would need to replace the host, so it adds no new hole.
+    if crate::config::sandbox_disabled() {
         warn!("sandbox disabled by ~/.config/phone-passkeys/no-sandbox");
         return Status { summary: "disabled (no-sandbox file)".into(), enforced: false };
     }
@@ -181,7 +186,8 @@ pub fn selftest() -> i32 {
     use std::time::Duration;
 
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    let status = apply();
+    let mode = crate::config::seccomp_mode();
+    let status = apply_all(mode);
     println!("sandbox: {}", status.summary);
     if !status.enforced {
         println!("FAIL the sandbox is not active");
@@ -229,6 +235,17 @@ pub fn selftest() -> i32 {
         }
     }
     check("cannot write to /tmp", std::fs::write("/tmp/phone-passkeys-selftest", b"x").is_err());
+    // Threads still start (glibc falls back from clone3 to clone).
+    check("can start a thread", std::thread::spawn(|| 7).join().map(|v| v == 7).unwrap_or(false));
+    if mode == crate::config::SeccompMode::Enforce {
+        // personality() is not on the allowlist; querying it is harmless.
+        // SAFETY: 0xffffffff only queries the current persona.
+        let rc = unsafe { libc::personality(0xffff_ffff) };
+        let err = std::io::Error::last_os_error().raw_os_error();
+        check("seccomp blocks calls outside the allowlist (EPERM)", rc == -1 && err == Some(libc::EPERM));
+    } else {
+        println!("note seccomp is in log mode: unlisted calls are allowed and logged; see --seccomp-report");
+    }
     check("cannot execute programs", std::process::Command::new("/usr/bin/true").status().is_err());
     // A TCP connect to a forbidden port fails locally with EACCES before any
     // packet is sent; a closed port on localhost would give ECONNREFUSED.

@@ -11,15 +11,19 @@
     p { margin: 0 0 10px; }
     section { border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); padding-top: 10px; margin-top: 10px; }
     .ok { color: #1e8e3e; }
-    .bad { color: #d93025; }
+    .bad, .warn { color: #d93025; }
     .muted { opacity: 0.75; font-size: 12.5px; }
     .host { font-weight: 600; word-break: break-all; }
-    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     button { font: inherit; padding: 4px 10px; cursor: pointer; }
     button.primary { font-weight: 600; }
     #pending { border: 1px solid #d93025; border-radius: 6px; padding: 10px; margin-bottom: 10px; }
+    .who-origin { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 600; word-break: break-all; margin-bottom: 2px; }
+    .who-origin .scheme { opacity: 0.6; font-weight: 400; }
     label { display: flex; gap: 6px; align-items: flex-start; }
-    code { font-size: 12px; }
+    ul.frames { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+    ul.frames li { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+    ul.frames .host { font-weight: 500; }
   </style>
 </head>
 <body>
@@ -28,15 +32,18 @@
 
     <div id="pending" hidden>
       <h2>Passkey request waiting</h2>
-      <p><span class="host" id="pending-rp"></span> wants to <span id="pending-action"></span>.
-        <span class="muted" id="pending-why"></span></p>
+      <div class="who-origin" id="pending-origin"></div>
+      <p id="pending-action"></p>
+      <p class="warn" id="pending-frame" hidden></p>
+      <p class="warn" id="pending-related" hidden></p>
+      <p class="muted" id="pending-why"></p>
       <div class="row">
         <button class="primary" id="approve">Continue with phone</button>
         <button id="deny">Deny</button>
       </div>
     </div>
 
-    <p id="status">Checking the native host…</p>
+    <div id="status">Checking the native host…</div>
 
     <section>
       <h2>This site</h2>
@@ -44,15 +51,22 @@
       <div class="row"><button id="site-toggle" hidden></button></div>
     </section>
 
+    <section id="frames-section" hidden>
+      <h2>Embedded frames on this page</h2>
+      <p class="muted">Passkey requests from frames are off unless you allow the frame's site here.</p>
+      <ul class="frames" id="frames"></ul>
+    </section>
+
     <section>
       <label><input type="checkbox" id="all-sites">
-        <span>Run on all sites<br><span class="muted">Easier, but every site can tell this extension is installed.</span></span></label>
+        <span>Run on all sites<br><span class="muted">Easier, but every site can tell this extension is installed. Frames still need to be allowed one by one.</span></span></label>
     </section>
 
     <section>
       <p><a href="https://webauthn.io" target="_blank" rel="noopener">Try it on webauthn.io</a> · <a href="#" id="setup">Setup instructions</a></p>
     </section>
   </div>
+  <script src="request-info.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

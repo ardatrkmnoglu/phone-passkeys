@@ -25,8 +25,9 @@ port.onDisconnect.addListener(() => window.close());
 function render(s) {
   for (const el of document.querySelectorAll('.rp')) el.textContent = s.rpId || '';
   const creating = s.cmd === 'create';
-  $('heading').textContent = creating ? 'Create a passkey' : 'Use a passkey';
-  document.title = `${creating ? 'Create a passkey' : 'Sign in'} · ${s.rpId || ''}`;
+  $('heading').textContent = creating ? 'Create a passkey' : 'Sign in with a passkey';
+  document.title = `${creating ? 'Create a passkey' : 'Sign in'} · ${RequestInfo.hostOf(s.origin)}`;
+  RequestInfo.render(s, { origin: 'who-origin', action: 'who-action', frame: 'warn-frame', related: 'warn-related' });
 
   if (s.qrSvg && s.qrSvg !== lastSvg) {
     lastSvg = s.qrSvg;

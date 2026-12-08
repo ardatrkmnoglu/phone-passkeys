@@ -13,6 +13,22 @@
 >   `phone-passkeys-host --sandbox-selftest` checks it; the popup shows the status.
 >   `install-apparmor.sh` adds an AppArmor profile as a second layer (installs a
 >   root-owned copy of the host to /usr/local/lib/phone-passkeys).
+> - Scripts run in top-level documents only. Frames (iframes) get them only for
+>   sites you allow from the popup's "Embedded frames" list, and the background
+>   refuses frame requests from any other site.
+> - The QR window shows the full origin that is asking, whether it is creating a
+>   passkey or signing in, and warns when the request comes from a frame or asks
+>   for another site's passkey (Related Origin Requests).
+> - The host also installs a seccomp-bpf allowlist (x86_64) after Landlock:
+>   `~/.config/phone-passkeys/seccomp` = `enforce` makes unlisted system calls
+>   fail with EPERM; otherwise (default) they are only logged. Check the log with
+>   `sudo journalctl -k | phone-passkeys-host --seccomp-report`.
+> - `touch ~/.config/phone-passkeys/debug` turns the debug log on for at most an
+>   hour; after that the host deletes the switch and the log by itself.
+> - Dependencies are checked with `cargo deny` / `cargo audit` (host/deny.toml,
+>   host/.cargo/audit.toml); builds use `--locked`. host/fuzz/ has cargo-fuzz
+>   targets for the native messaging framing, request preparation (with an
+>   origin/rp.id invariant check) and CTAP2 responses from the phone.
 > - Extension ID is `phone-passkeys-fork@arda.local`; `install.sh` copies the host
 >   to `~/.local/bin` and registers it for that ID. Sign with
 >   `web-ext sign --channel=unlisted` to install in Firefox release.

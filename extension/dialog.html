@@ -9,6 +9,15 @@
   <main class="sheet">
     <h1 id="heading">Use a passkey</h1>
 
+    <!-- Who is asking. Filled from the browser's own view of the requesting
+         frame (never from page data), so this is what the user approves. -->
+    <section class="who" aria-live="polite">
+      <div class="who-origin" id="who-origin"></div>
+      <p id="who-action"></p>
+      <p class="warn" id="warn-frame" hidden></p>
+      <p class="warn" id="warn-related" hidden></p>
+    </section>
+
     <section class="option">
       <div class="option-head">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -60,6 +69,7 @@
       <button id="cancel" type="button" class="primary">Cancel</button>
     </footer>
   </main>
+  <script src="request-info.js"></script>
   <script src="dialog.js"></script>
 </body>
 </html>

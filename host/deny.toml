@@ -1,0 +1,52 @@
+# cargo-deny configuration for the native host.
+# Run: cargo deny check   (CI runs it on every push)
+
+[graph]
+targets = [{ triple = "x86_64-unknown-linux-gnu" }, { triple = "aarch64-unknown-linux-gnu" }]
+
+[advisories]
+# Any RustSec vulnerability, unmaintained or unsound notice fails the check,
+# except the ones listed here with the reason they do not apply.
+yanked = "deny"
+ignore = [
+  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 is a direct dependency of the vendored libwebauthn that its code never uses (it only pinned a patched version for snow, which now uses 5.x); the affected AVX-512 backend is also only built on nightly. Remove when libwebauthn drops the pin." },
+  { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5 timing variability, via p256 0.13 in libwebauthn/pxp. Fixed only in 0.7 (p256 0.14), which needs libwebauthn and pxp to upgrade. Exploiting it needs precise timing of the host's P-256 operations. Track upstream." },
+]
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-1-Clause",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "ISC",
+  "LGPL-2.1-or-later",
+  "LGPL-3.0-only",
+  "LGPL-3.0-or-later",
+  "MIT",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Unlicense",
+  "Zlib",
+]
+
+[licenses.private]
+ignore = true
+
+[bans]
+# Duplicate versions are common in this tree (two RustCrypto generations
+# until libwebauthn upgrades); report them without failing.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+# Only crates.io. The vendored crates (libwebauthn, btleplug) are path
+# dependencies and reviewed in this repository.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

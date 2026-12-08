@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Phone Passkeys",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Use passkeys stored on your phone or tablet by scanning a QR code (WebAuthn hybrid transport) in Zen and Firefox on Linux.",
   "homepage_url": "https://github.com/Victorohrn/phone-passkeys",
   "browser_specific_settings": {
@@ -24,6 +24,7 @@
     "nativeMessaging",
     "scripting",
     "storage",
+    "webNavigation",
     "<all_urls>"
   ],
   "background": {

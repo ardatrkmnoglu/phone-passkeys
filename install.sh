@@ -23,7 +23,8 @@ BIN="${XDG_BIN_HOME:-$HOME/.local/bin}/phone-passkeys-host"
 XPI="$ROOT/dist/phone-passkeys.xpi"
 
 echo "==> Building the native host (release)"
-cargo build --release --manifest-path "$ROOT/host/Cargo.toml"
+# --locked: build exactly the dependency versions in Cargo.lock (audited).
+cargo build --release --locked --manifest-path "$ROOT/host/Cargo.toml"
 install -Dm755 "$BUILT" "$BIN"
 echo "    installed $BIN"
 

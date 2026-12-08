@@ -384,7 +384,7 @@ fn finalize(is_create: bool, mut credential: Value) -> Value {
     credential
 }
 
-fn parse_origin(origin: &str, top_origin: Option<&str>) -> Result<RequestOrigin, Failure> {
+pub fn parse_origin(origin: &str, top_origin: Option<&str>) -> Result<RequestOrigin, Failure> {
     let parsed = Origin::try_from(origin)
         .map_err(|e| Failure::new("SecurityError", format!("invalid origin {origin}: {e:?}")))?;
     match top_origin {

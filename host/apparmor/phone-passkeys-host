@@ -42,6 +42,8 @@ profile phone-passkeys-host /usr/local/lib/phone-passkeys/phone-passkeys-host fl
 
   # Switches (debug log, no-sandbox) and the optional debug log.
   owner @{HOME}/.config/phone-passkeys/{,*} r,
+  # An expired debug switch is deleted by the host.
+  owner @{HOME}/.config/phone-passkeys/debug w,
   owner @{HOME}/.cache/phone-passkeys/{,**} rwk,
 
   # Firefox stops the host when the extension disconnects.

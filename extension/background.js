@@ -14,7 +14,7 @@ const HOST_NAME = 'phone_passkeys_host';
 const REQUEST_PORT = 'phone-passkeys-request';
 const DIALOG_PORT = 'phone-passkeys-dialog';
 const DIALOG_WIDTH = 460;
-const DIALOG_HEIGHT = 720;
+const DIALOG_HEIGHT = 820;
 const ERROR_LINGER_MS = 7000;
 const NATIVE_DISCONNECT_GRACE_MS = 1500;
 const SETUP_URL = browser.runtime.getURL('setup.html');
@@ -41,8 +41,14 @@ const cooldownUntil = new Map(); // origin -> timestamp (ms)
 // this extension runs, so pages cannot detect it (no patched
 // navigator.credentials, no changed PublicKeyCredential capabilities).
 
-const SCRIPT_IDS = ['phone-passkeys-bridge', 'phone-passkeys-page'];
-const DEFAULT_SETTINGS = { mode: 'allowlist', sites: [] };
+// Two script sets with disjoint match lists, so no document gets page.js
+// twice: "top" runs in top-level documents only; "frames" runs in every
+// document (top-level and embedded) of the origins the user allowed in frames.
+const SCRIPT_IDS = [
+  'phone-passkeys-bridge', 'phone-passkeys-page',
+  'phone-passkeys-bridge-frames', 'phone-passkeys-page-frames',
+];
+const DEFAULT_SETTINGS = { mode: 'allowlist', sites: [], frameSites: [] };
 
 // Only origins WebAuthn can run on: https, or http://localhost for development.
 function isSupportedOrigin(origin) {
@@ -50,47 +56,72 @@ function isSupportedOrigin(origin) {
     && (origin.startsWith('https://') || /^http:\/\/localhost(:\d+)?$/.test(origin));
 }
 
-async function getSettings() {
-  const stored = await browser.storage.local.get(DEFAULT_SETTINGS);
-  const sites = Array.isArray(stored.sites)
-    ? [...new Set(stored.sites.map(originOf).filter(isSupportedOrigin))].sort()
+function cleanOrigins(list) {
+  return Array.isArray(list)
+    ? [...new Set(list.map(originOf).filter(isSupportedOrigin))].sort()
     : [];
-  return { mode: stored.mode === 'all' ? 'all' : 'allowlist', sites };
 }
 
-// Match patterns cannot carry a port; a hostname pattern covers every port.
-function matchPatterns(settings) {
-  if (settings.mode === 'all') return ['<all_urls>'];
-  return [...new Set(settings.sites.map((origin) => {
-    const u = new URL(origin);
-    return `${u.protocol}//${u.hostname}/*`;
-  }))];
+async function getSettings() {
+  const stored = await browser.storage.local.get(DEFAULT_SETTINGS);
+  return {
+    mode: stored.mode === 'all' ? 'all' : 'allowlist',
+    sites: cleanOrigins(stored.sites),
+    frameSites: cleanOrigins(stored.frameSites),
+  };
+}
+
+// Match patterns cannot carry a port, so permissions are per scheme+host:
+// a hostname pattern covers every port. siteKey() is the same granularity.
+function siteKey(origin) {
+  const u = new URL(origin);
+  return `${u.protocol}//${u.hostname}`;
+}
+
+function patternsFor(origins) {
+  return [...new Set(origins.map((origin) => `${siteKey(origin)}/*`))];
+}
+
+function topMatches(settings) {
+  return settings.mode === 'all' ? ['<all_urls>'] : patternsFor(settings.sites);
+}
+
+function frameAllowed(settings, origin) {
+  const key = siteKey(origin);
+  return settings.frameSites.some((o) => siteKey(o) === key);
+}
+
+function scriptSet(ids, matches, allFrames, excludeMatches) {
+  const common = { matches, runAt: 'document_start', allFrames, persistAcrossSessions: false };
+  if (excludeMatches && excludeMatches.length) common.excludeMatches = excludeMatches;
+  return [
+    { id: ids[0], js: ['bridge.js'], ...common },
+    { id: ids[1], js: ['page.js'], world: 'MAIN', ...common },
+  ];
 }
 
 async function syncContentScripts() {
   const settings = await getSettings();
-  const matches = matchPatterns(settings);
+  const framePatterns = patternsFor(settings.frameSites);
+  // Origins allowed in frames get the all-frames set (which also covers their
+  // top-level documents), so they are excluded from the top-only set.
+  const top = topMatches(settings).filter((p) => !framePatterns.includes(p));
   const registered = await browser.scripting.getRegisteredContentScripts({ ids: SCRIPT_IDS });
   if (registered.length) {
     await browser.scripting.unregisterContentScripts({ ids: registered.map((s) => s.id) });
   }
-  if (!matches.length) {
+  const scripts = [];
+  if (top.length) scripts.push(...scriptSet(SCRIPT_IDS.slice(0, 2), top, false, framePatterns));
+  if (framePatterns.length) scripts.push(...scriptSet(SCRIPT_IDS.slice(2), framePatterns, true));
+  if (!scripts.length) {
     log('no sites enabled; content scripts unregistered');
     return;
   }
   // persistAcrossSessions is false: the persistent background page runs this
   // again on every browser start, from the settings in storage.
-  await browser.scripting.registerContentScripts([
-    {
-      id: SCRIPT_IDS[0], js: ['bridge.js'], matches,
-      runAt: 'document_start', allFrames: true, persistAcrossSessions: false,
-    },
-    {
-      id: SCRIPT_IDS[1], js: ['page.js'], matches,
-      runAt: 'document_start', allFrames: true, world: 'MAIN', persistAcrossSessions: false,
-    },
-  ]);
-  log(`content scripts registered for ${settings.mode === 'all' ? 'all sites' : matches.join(', ')}`);
+  await browser.scripting.registerContentScripts(scripts);
+  log(`content scripts registered: top-level documents of ${settings.mode === 'all' ? 'all sites' : top.join(', ') || 'none'}`
+    + `; all frames of ${framePatterns.join(', ') || 'none'}`);
 }
 
 // Serialise syncs so overlapping storage changes cannot interleave the
@@ -102,7 +133,7 @@ function scheduleSync() {
 }
 
 browser.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (changes.mode || changes.sites)) scheduleSync();
+  if (area === 'local' && (changes.mode || changes.sites || changes.frameSites)) scheduleSync();
 });
 scheduleSync();
 
@@ -113,6 +144,19 @@ async function setSiteEnabled(origin, enabled) {
   const sites = new Set(settings.sites);
   if (enabled) sites.add(origin); else sites.delete(origin);
   await browser.storage.local.set({ sites: [...sites].sort() });
+  await scheduleSync();
+  return getSettings();
+}
+
+// Lets passkey requests from frames (iframes) of `origin` through. The popup
+// offers this for the frames it finds on the current page.
+async function setFrameAllowed(origin, allowed) {
+  origin = originOf(origin);
+  if (!isSupportedOrigin(origin)) throw new Error('Passkeys only work on https sites (or http://localhost).');
+  const settings = await getSettings();
+  const frameSites = new Set(settings.frameSites.filter((o) => siteKey(o) !== siteKey(origin)));
+  if (allowed) frameSites.add(origin);
+  await browser.storage.local.set({ frameSites: [...frameSites].sort() });
   await scheduleSync();
   return getSettings();
 }
@@ -141,6 +185,12 @@ function originOf(url) {
   } catch (e) {
     return null;
   }
+}
+
+function rpIdCoversHost(rpId, host) {
+  const r = String(rpId).toLowerCase().replace(/\.$/, '');
+  const h = String(host).toLowerCase().replace(/\.$/, '');
+  return h === r || h.endsWith(`.${r}`);
 }
 
 function errorReply(name, message) {
@@ -193,7 +243,10 @@ function fromExtensionPage(sender) {
 function pendingSummary() {
   const req = active;
   if (!req || req.state !== 'awaiting-consent') return null;
-  return { cmd: req.cmd, rpId: req.rpId, origin: req.origin, tabId: req.tabId, reason: req.consentReason };
+  return {
+    cmd: req.cmd, rpId: req.rpId, origin: req.origin, topOrigin: req.topOrigin,
+    relatedOrigin: req.relatedOrigin, tabId: req.tabId, reason: req.consentReason,
+  };
 }
 
 browser.runtime.onMessage.addListener((msg, sender) => {
@@ -205,6 +258,7 @@ browser.runtime.onMessage.addListener((msg, sender) => {
     case 'getSettings': return getSettings();
     case 'setSiteEnabled': return setSiteEnabled(msg.origin, !!msg.enabled);
     case 'setMode': return setMode(msg.mode);
+    case 'setFrameAllowed': return setFrameAllowed(msg.origin, !!msg.allowed);
     case 'getPending': return Promise.resolve(pendingSummary());
     case 'approvePending': {
       const req = active;
@@ -246,7 +300,17 @@ async function startRequest(port, msg) {
     return;
   }
   const topOrigin = sender.tab && sender.tab.url ? originOf(sender.tab.url) : origin;
-  const crossOrigin = (sender.frameId || 0) > 0 && !!topOrigin && topOrigin !== origin;
+  const inFrame = (sender.frameId || 0) !== 0;
+  const crossOrigin = inFrame && !!topOrigin && topOrigin !== origin;
+
+  // Requests from frames only for origins the user allowed in frames. The
+  // content scripts are not injected into other frames anyway; this is a
+  // second check in case they ever are.
+  if (inFrame && !frameAllowed(await getSettings(), origin)) {
+    log(`refused request from a frame of ${origin} (frames not allowed for it)`);
+    port.postMessage(errorReply('NotAllowedError', 'Passkey requests from embedded frames are not enabled for this site.'));
+    return;
+  }
 
   if (active) {
     port.postMessage(errorReply('NotAllowedError', 'Another passkey request is already in progress.'));
@@ -254,14 +318,23 @@ async function startRequest(port, msg) {
   }
 
   const publicKey = msg.publicKey && typeof msg.publicKey === 'object' ? msg.publicKey : {};
-  const rpId = publicKey.rpId || (publicKey.rp && publicKey.rp.id) || new URL(origin).hostname;
+  // Read rp ID from the field the host will actually use for this command
+  // (create: rp.id, get: rpId), so what the dialog shows, including the
+  // related-origin warning, cannot be steered by an unused extra field.
+  const cmd = msg.cmd === 'create' ? 'create' : 'get';
+  const declaredRpId = cmd === 'create' ? publicKey.rp && publicKey.rp.id : publicKey.rpId;
+  const rpId = String(declaredRpId || new URL(origin).hostname);
 
   const req = {
     id: String(msg.requestId),
-    cmd: msg.cmd === 'create' ? 'create' : 'get',
+    cmd,
     origin,
     topOrigin: crossOrigin ? topOrigin : null,
     rpId,
+    // rpId is not this origin's host or a parent domain of it: the host will
+    // only accept it if https://<rpId>/.well-known/webauthn lists this origin
+    // (Related Origin Requests). Shown to the user as a warning.
+    relatedOrigin: !rpIdCoversHost(rpId, new URL(origin).hostname),
     requestPort: port,
     tabId: sender.tab ? sender.tab.id : null,
     tabWindowId: sender.tab ? sender.tab.windowId : null,
@@ -441,6 +514,8 @@ function snapshot(req) {
     cmd: req.cmd,
     rpId: req.rpId,
     origin: req.origin,
+    topOrigin: req.topOrigin,
+    relatedOrigin: req.relatedOrigin,
     state: req.state,
     detail: req.detail,
     qrSvg: req.qrSvg,

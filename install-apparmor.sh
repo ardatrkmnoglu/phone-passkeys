@@ -75,13 +75,17 @@ cat <<MSG
 
 Done ($MODE mode). Restart the browser, then:
 
-  1. Self-test (runs under both Landlock and AppArmor):
+  1. Self-test (runs under Landlock, seccomp and AppArmor):
        $SYS_BIN --sandbox-selftest
   2. Use the extension normally once (sign in on webauthn.io with your phone).
+  3. seccomp: list system calls the filter logged (log mode is the default):
+       sudo journalctl -k --since "15 min ago" | $SYS_BIN --seccomp-report
+     If it reports nothing, enforce it (unlisted calls then fail with EPERM):
+       mkdir -p ~/.config/phone-passkeys && echo enforce > ~/.config/phone-passkeys/seccomp
 MSG
 if [ "$MODE" = complain ]; then
   cat <<MSG
-  3. Check what AppArmor would have blocked:
+  4. Check what AppArmor would have blocked:
        sudo journalctl -k --since "15 min ago" | grep 'profile="phone-passkeys-host"'
      No lines (or only harmless ones) -> switch to enforce:
        $ROOT/install-apparmor.sh --enforce

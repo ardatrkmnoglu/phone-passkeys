@@ -11,7 +11,7 @@
 //!   {"type":"cancel","id":"…"}
 //!
 //! host -> browser:
-//!   {"type":"pong","version":"…","bluetooth":true|false,"sandbox":"…","sandboxed":true|false}
+//!   {"type":"pong","version":"…","bluetooth":true|false,"sandbox":"…","sandboxed":true|false,"debug":true|false}
 //!   {"type":"qr","id":"…","fido":"FIDO:/…","svg":"<svg…>"}
 //!   {"type":"state","id":"…","state":"waiting"|"connecting"|"connected"|"restarting","detail":"…"?}
 //!   {"type":"result","id":"…","credential":{…WebAuthn JSON credential…}}
@@ -19,12 +19,9 @@
 //!
 //! One request runs at a time; the host exits when stdin closes.
 
-mod ceremony;
-mod messaging;
-mod qr;
-mod sandbox;
-mod suffix_list;
+use phone_passkeys_host::{ceremony, config, messaging, sandbox, seccomp, suffix_list};
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -37,6 +34,9 @@ use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, Env
 
 use messaging::Writer;
 
+/// Whether the debug log is being written (reported in "pong").
+static DEBUG_LOG_ON: AtomicBool = AtomicBool::new(false);
+
 struct Active {
     id: String,
     cancel: CancellationToken,
@@ -44,19 +44,26 @@ struct Active {
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("--sandbox-selftest") {
-        std::process::exit(sandbox::selftest());
+    match std::env::args().nth(1).as_deref() {
+        Some("--sandbox-selftest") => std::process::exit(sandbox::selftest()),
+        Some("--seccomp-report") => std::process::exit(seccomp::report()),
+        _ => {}
     }
 
     // Everything that needs the home directory happens before the sandbox:
-    // the debug-log switch and file are opened in init_logging().
-    init_logging();
+    // the switches in ~/.config/phone-passkeys and the debug log file.
+    let debug = config::debug_log();
+    let expired = matches!(debug, config::DebugLog::Expired);
+    init_logging(debug);
     info!(version = env!("CARGO_PKG_VERSION"), pid = std::process::id(), "phone-passkeys-host starting");
+    if expired {
+        warn!("debug switch was older than an hour: removed it and the debug log");
+    }
     let psl: Arc<dyn PublicSuffixList> = Arc::from(suffix_list::load());
 
-    // Landlock only covers the calling thread and what it creates afterwards,
-    // so the sandbox goes on before the tokio runtime spawns its workers.
-    let sandbox = sandbox::apply();
+    // Landlock and seccomp only cover the calling thread and what it creates
+    // afterwards, so both go on before the tokio runtime spawns its workers.
+    let sandbox = sandbox::apply_all(config::seccomp_mode());
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -113,6 +120,7 @@ async fn handle_message(
                 "bluetooth": bluetooth,
                 "sandbox": sandbox.summary,
                 "sandboxed": sandbox.enforced,
+                "debug": DEBUG_LOG_ON.load(Ordering::Relaxed),
             }));
         }
         "start" => {
@@ -159,11 +167,16 @@ async fn handle_message(
 /// controllable environment, so a debug log file can be switched on by creating
 /// `~/.config/phone-passkeys/debug`; it is appended to
 /// `~/.cache/phone-passkeys/host.log`.
-fn init_logging() {
+fn init_logging(debug: config::DebugLog) {
     let stderr_filter =
         EnvFilter::try_from_env("PHONE_PASSKEYS_LOG").unwrap_or_else(|_| EnvFilter::new("info"));
     let stderr_layer = fmt::layer().with_writer(std::io::stderr).with_filter(stderr_filter);
-    let file_layer = debug_log_file().map(|file| {
+    let file = match debug {
+        config::DebugLog::On(file) => Some(file),
+        _ => None,
+    };
+    DEBUG_LOG_ON.store(file.is_some(), Ordering::Relaxed);
+    let file_layer = file.map(|file| {
         fmt::layer()
             .with_writer(std::sync::Mutex::new(file))
             .with_ansi(false)
@@ -172,25 +185,4 @@ fn init_logging() {
             ))
     });
     tracing_subscriber::registry().with(stderr_layer).with(file_layer).init();
-}
-
-fn debug_log_file() -> Option<std::fs::File> {
-    use std::path::PathBuf;
-    let home = PathBuf::from(std::env::var_os("HOME")?);
-    let config_dir = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config"));
-    if !config_dir.join("phone-passkeys").join("debug").exists() {
-        return None;
-    }
-    let cache_dir = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".cache"))
-        .join("phone-passkeys");
-    std::fs::create_dir_all(&cache_dir).ok()?;
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(cache_dir.join("host.log"))
-        .ok()
 }

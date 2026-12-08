@@ -93,3 +93,24 @@ button {
 button.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
 button:hover { filter: brightness(1.08); }
 button:disabled { opacity: 0.5; cursor: default; }
+
+.who {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.who-origin {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+  word-break: break-all;
+}
+.who-origin .scheme { color: var(--muted); font-weight: 400; }
+.warn {
+  color: var(--danger);
+  font-size: 13px;
+}
