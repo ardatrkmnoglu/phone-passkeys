@@ -1,38 +1,9 @@
-# Phone Passkeys for Zen / Firefox on Linux
+# Phone Passkeys for Firefox on Linux (sandboxed fork)
 
-> **Fork notes (arda/privacy-and-popup-guard)**
-> - The content scripts only run on sites you turn on from the toolbar popup
->   (or on all sites if you opt in). Elsewhere nothing is injected, so sites
->   cannot detect the extension. The `window.__phonePasskeysInstalled` marker is gone.
-> - A passkey request opens the QR window only right after a click or key press
->   on the page. Otherwise, or for 15 s after you close a dialog for that site,
->   it waits behind a badge on the toolbar icon until you approve it in the popup.
-> - The native host sandboxes itself with Landlock before it starts any thread:
->   read-only access to system files it needs, D-Bus/resolver sockets, TCP
->   connect to ports 443 and 53 only, no exec, no access to your home directory.
->   `phone-passkeys-host --sandbox-selftest` checks it; the popup shows the status.
->   `install-apparmor.sh` adds an AppArmor profile as a second layer (installs a
->   root-owned copy of the host to /usr/local/lib/phone-passkeys).
-> - Scripts run in top-level documents only. Frames (iframes) get them only for
->   sites you allow from the popup's "Embedded frames" list, and the background
->   refuses frame requests from any other site.
-> - The QR window shows the full origin that is asking, whether it is creating a
->   passkey or signing in, and warns when the request comes from a frame or asks
->   for another site's passkey (Related Origin Requests).
-> - The host also installs a seccomp-bpf allowlist (x86_64) after Landlock:
->   `~/.config/phone-passkeys/seccomp` = `enforce` makes unlisted system calls
->   fail with EPERM; otherwise (default) they are only logged. Check the log with
->   `sudo journalctl -k | phone-passkeys-host --seccomp-report`.
-> - `touch ~/.config/phone-passkeys/debug` turns the debug log on for at most an
->   hour; after that the host deletes the switch and the log by itself.
-> - Dependencies are checked with `cargo deny` / `cargo audit` (host/deny.toml,
->   host/.cargo/audit.toml); builds use `--locked`. host/fuzz/ has cargo-fuzz
->   targets for the native messaging framing, request preparation (with an
->   origin/rp.id invariant check) and CTAP2 responses from the phone.
-> - Extension ID is `phone-passkeys-fork@arda.local`; `install.sh` copies the host
->   to `~/.local/bin` and registers it for that ID. Sign with
->   `web-ext sign --channel=unlisted` to install in Firefox release.
-
+> A hardened fork of [Victorohrn/phone-passkeys](https://github.com/Victorohrn/phone-passkeys).
+> Same idea and the same protocol core (libwebauthn); this fork narrows what
+> the extension exposes to web pages and confines the native helper with three
+> independent sandbox layers. See [What this fork changes](#what-this-fork-changes).
 
 Sign in with the passkeys on your phone or tablet by scanning a QR code, the way
 Chrome's "Use your phone or tablet" option works. Firefox (and therefore Zen)
@@ -59,13 +30,92 @@ bridge.js (extension world) ──runtime port──▶ background.js
 The ceremony itself (QR encoding, BLE scan, tunnel, Noise, CTAP2) is done by
 [libwebauthn](https://github.com/linux-credentials/libwebauthn), the library
 behind the Credentials-for-Linux project. This repo only adds the browser glue
-and a dialog. Nothing is installed system-wide: no daemon, no portal patches.
+and a dialog. No daemon and no portal patches; the only system-wide pieces are
+the optional AppArmor profile and its root-owned copy of the host
+(`install-apparmor.sh`).
 
 The host builds against a vendored copy of libwebauthn (`host/vendor/`) that
 adds the native `largeBlob` extension phones implement. Apple's sign-in
 (icloud.com, Apple Account) stores device keys in the passkey's large blob and
 fails with "Your browser needs to be updated" without it. `host/VENDOR.md`
 describes the patch; it is meant to go upstream.
+
+## What this fork changes
+
+### Less exposure to web pages
+
+- **Runs only where you allow it.** The content scripts are registered only for
+  sites you turn on from the toolbar popup. Everywhere else nothing is injected,
+  so pages cannot detect the extension (no patched `navigator.credentials`, no
+  changed `PublicKeyCredential` capabilities, no global marker). An "all sites"
+  mode is available if you prefer convenience.
+- **Top-level documents only.** Frames (iframes) get the scripts only for the
+  origins you allow from the popup's *Embedded frames* list; the background
+  refuses frame requests from any other origin.
+- **No pop-up spam.** The QR window opens only right after a click or key press
+  on the page (checked in the extension's isolated world, where the page cannot
+  fake it). Otherwise, and for 15 s after you close a dialog for that site, the
+  request waits behind a badge on the toolbar icon until you approve it.
+- **You see who is asking.** The QR window shows the full requesting origin,
+  whether it creates a passkey or signs in, and warns when the request comes
+  from a frame or asks for another site's passkey (Related Origin Requests).
+
+### A confined native helper
+
+| Layer | What it enforces |
+|---|---|
+| **Landlock** (in the host) | Read-only access to the system files it needs; D-Bus and resolver sockets; TCP connect to ports 443 and 53 only; no exec; your home directory is out of reach. |
+| **seccomp-bpf** (in the host, x86_64) | System call allowlist: threads only (no new processes or namespaces), limited socket families, `ioctl`/`prctl` restricted. Log mode by default; `enforce` makes unlisted calls fail with `EPERM`. |
+| **AppArmor** (`install-apparmor.sh`) | Kernel-enforced profile on a root-owned copy of the host, independent of the host's own code. |
+
+`phone-passkeys-host --sandbox-selftest` checks all of it; the toolbar popup
+shows the sandbox status.
+
+### Other changes
+
+- **Faster phone detection:** BLE discovery is LE-only (vendored btleplug,
+  `host/vendor/btleplug/PHONE_PASSKEYS_PATCH.md`). BlueZ's default interleaved
+  BR/EDR + LE discovery could delay seeing the phone by 5–10 s.
+- **Debug log that switches itself off:** `touch ~/.config/phone-passkeys/debug`
+  enables it for at most an hour.
+- **Supply chain and testing:** `cargo deny` / `cargo audit` in CI
+  (`host/deny.toml`), `--locked` builds, and cargo-fuzz targets in `host/fuzz/`
+  for the native messaging framing, request preparation (with an origin/rp ID
+  invariant check) and CTAP2 responses from the phone.
+
+### Threat model, briefly
+
+Designed against **malicious web pages** (detecting the extension, spoofing
+where a request comes from, prompting repeatedly, abusing frames) and against
+**bugs in the host or libwebauthn** being exploited through browser input or
+through the phone/tunnel connection: such a bug stays inside the sandbox.
+
+Not in scope: **malware already running as your user** (it can redirect the
+native messaging manifest to another program), and the **Mozilla-operated sites**
+Firefox closes to all extensions (accounts.firefox.com, addons.mozilla.org, …),
+where Firefox's own WebAuthn handles requests.
+
+### Quick install (this fork)
+
+```sh
+git clone https://github.com/YOUR_GITHUB_USER/phone-passkeys.git
+cd phone-passkeys
+./install.sh --host-only                    # builds the host (cargo --locked)
+./install-apparmor.sh --enforce             # root-owned copy + AppArmor profile
+/usr/local/lib/phone-passkeys/phone-passkeys-host --sandbox-selftest
+```
+
+Then sign the extension with your own addons.mozilla.org API key
+(`npx web-ext sign --channel=unlisted --source-dir extension`) or load it
+temporarily from `about:debugging`, and turn it on for your sites from the
+toolbar icon. After a sign-in or two, check what seccomp logged and enforce it:
+
+```sh
+sudo journalctl -k --since "15 min ago" | /usr/local/lib/phone-passkeys/phone-passkeys-host --seccomp-report
+echo enforce > ~/.config/phone-passkeys/seccomp
+```
+
+The sections below are the upstream documentation, still valid for this fork.
 
 ## Requirements
 
@@ -219,8 +269,13 @@ release. That gives store users a download instead of a Rust build.
 extension/          WebExtension (manifest v2, Firefox/Zen)
 host/               Rust native messaging host (libwebauthn)
 host/vendor/        libwebauthn with the native largeBlob patch (host/VENDOR.md)
-tools/              packaging script, host smoke test, page.js unit test
+host/vendor/btleplug/  btleplug with LE-only discovery
+host/apparmor/      AppArmor profile for the host
+host/fuzz/          cargo-fuzz targets (run.sh)
+host/deny.toml      cargo-deny policy (advisories, licences, sources)
+tools/              packaging script, host smoke test, page.js and background.js unit tests
 install.sh          build + register (+ package)
+install-apparmor.sh root-owned host copy + AppArmor profile
 sign.sh             sign / submit through addons.mozilla.org
 amo-metadata.json   store listing metadata
 REVIEWER_NOTES.md   notes for AMO reviewers
@@ -233,3 +288,8 @@ The native host in `host/` is released under the GNU LGPL 2.1 or later
 (`host/LICENSE`) because it statically links libwebauthn (LGPL-2.1-or-later).
 The extension's structure is informed by the credentialsd helper add-on but
 written independently.
+
+This fork is based on [phone-passkeys](https://github.com/Victorohrn/phone-passkeys)
+by Victor and keeps its licences: changes to the extension are MPL-2.0, changes
+to the host are LGPL-2.1-or-later. The vendored libwebauthn and btleplug keep
+their own licence files.
