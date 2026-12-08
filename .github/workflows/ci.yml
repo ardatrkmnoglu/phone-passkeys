@@ -34,6 +34,14 @@ jobs:
           # Bluetooth/DNS checks cannot pass on CI; every other check must.
           XDG_CONFIG_HOME="$RUNNER_TEMP/cfg" host/target/release/phone-passkeys-host --sandbox-selftest | tee selftest.txt || true
           ! grep '^FAIL' selftest.txt | grep -v -e 'BlueZ' -e 'cable.ua5v.com' -e 'D-Bus'
+      - name: Package host
+        run: |
+          mkdir -p dist
+          tar -C host/target/release -czf dist/phone-passkeys-host-linux-x86_64.tar.gz phone-passkeys-host
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-linux-x86_64
+          path: dist/phone-passkeys-host-linux-x86_64.tar.gz
 
   audit:
     name: Dependency audit (cargo-deny, cargo-audit)
@@ -48,14 +56,6 @@ jobs:
       - run: cargo install --locked cargo-audit
       - run: cargo audit   # reads host/.cargo/audit.toml
         working-directory: host
-      - name: Package host
-        run: |
-          mkdir -p dist
-          tar -C host/target/release -czf dist/phone-passkeys-host-linux-x86_64.tar.gz phone-passkeys-host
-      - uses: actions/upload-artifact@v4
-        with:
-          name: host-linux-x86_64
-          path: dist/phone-passkeys-host-linux-x86_64.tar.gz
 
   extension:
     name: Extension (tests, lint, package)
