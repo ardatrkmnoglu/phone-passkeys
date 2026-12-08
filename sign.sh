@@ -1,68 +1,73 @@
 #!/usr/bin/env bash
-# Signs the extension through addons.mozilla.org (AMO).
+# Signs the extension as an unlisted (self-distributed) add-on on addons.mozilla.org.
+# Nothing is published: AMO signs the package and the signed .xpi lands in dist/.
 #
-#   ./sign.sh unlisted   # self-distributed: you get a signed .xpi, nothing is published (default)
-#   ./sign.sh listed     # submit to the public AMO listing (full human review, takes days)
+#   ./sign.sh
 #
-# Credentials come from https://addons.mozilla.org/developers/addon/api/key/ and are read
-# from WEB_EXT_API_KEY / WEB_EXT_API_SECRET, or from ~/.config/phone-passkeys/amo.env:
-#   WEB_EXT_API_KEY=user:12345:678
-#   WEB_EXT_API_SECRET=...
-# Keep that file chmod 600 and never commit it. Either value may also be a 1Password
-# secret reference, resolved at run time with the 1Password CLI so nothing secret is
-# stored on disk:
-#   WEB_EXT_API_KEY="op://Private/Mozilla Dev API/username"
-#   WEB_EXT_API_SECRET="op://Private/Mozilla Dev API/credential"
+# Credentials come from https://addons.mozilla.org/developers/addon/api/key/.
+# WEB_EXT_API_KEY / WEB_EXT_API_SECRET are used if set; otherwise both are read from
+# the GNOME keyring, where you can store them once with:
+#
+#   read -rp  "JWT issuer: " KEY
+#   read -rsp "JWT secret: " SECRET; echo
+#   printf %s "$SECRET" | secret-tool store --label="AMO API secret" \
+#       service addons.mozilla.org username "$KEY"
+#   unset KEY SECRET
+#
+# If neither is available, the script asks for them (the secret is not echoed).
+# Credentials are never written to disk by this script.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CHANNEL="${1:-unlisted}"
-case "$CHANNEL" in
-  listed|unlisted) ;;
-  *) echo "usage: $0 [unlisted|listed]" >&2; exit 2 ;;
-esac
+EXT="$ROOT/extension"
+VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$EXT/manifest.json")"
 
-ENV_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/phone-passkeys/amo.env"
-if [ -f "$ENV_FILE" ]; then
-  set -a; . "$ENV_FILE"; set +a
+# Sign exactly what is committed: AMO will not accept the same version twice, so a
+# signed build of uncommitted files could never be reproduced from the repository.
+if git -C "$ROOT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  if ! git -C "$ROOT" diff --quiet HEAD -- extension \
+     || [ -n "$(git -C "$ROOT" ls-files --others --exclude-standard -- extension)" ]; then
+    echo "extension/ has uncommitted changes; commit them before signing:" >&2
+    git -C "$ROOT" status --short -- extension >&2
+    exit 1
+  fi
 fi
-resolve_secret() {
-  case "$1" in
-    op://*)
-      command -v op >/dev/null 2>&1 || { echo "1Password CLI (op) is needed to resolve $1" >&2; exit 1; }
-      op read --no-newline "$1" ;;
-    *) printf '%s' "$1" ;;
-  esac
-}
-WEB_EXT_API_KEY="$(resolve_secret "${WEB_EXT_API_KEY:-}")"
-WEB_EXT_API_SECRET="$(resolve_secret "${WEB_EXT_API_SECRET:-}")"
+
+if [ -z "${WEB_EXT_API_KEY:-}" ] && command -v secret-tool >/dev/null 2>&1; then
+  # The issuer is the "username" attribute of the keyring item. secret-tool also
+  # prints the secret here, so only the attribute line is kept.
+  WEB_EXT_API_KEY="$(secret-tool search service addons.mozilla.org 2>/dev/null \
+    | sed -n 's/^attribute\.username = //p' | head -n 1)" || true
+fi
+if [ -z "${WEB_EXT_API_SECRET:-}" ] && command -v secret-tool >/dev/null 2>&1; then
+  WEB_EXT_API_SECRET="$(secret-tool lookup service addons.mozilla.org 2>/dev/null)" || true
+fi
+if [ -z "${WEB_EXT_API_KEY:-}" ]; then
+  read -rp "AMO JWT issuer: " WEB_EXT_API_KEY
+fi
+if [ -z "${WEB_EXT_API_SECRET:-}" ]; then
+  read -rsp "AMO JWT secret: " WEB_EXT_API_SECRET; echo
+fi
+: "${WEB_EXT_API_KEY:?no JWT issuer}"
+: "${WEB_EXT_API_SECRET:?no JWT secret}"
 export WEB_EXT_API_KEY WEB_EXT_API_SECRET
-: "${WEB_EXT_API_KEY:?set WEB_EXT_API_KEY (JWT issuer from the AMO API keys page)}"
-: "${WEB_EXT_API_SECRET:?set WEB_EXT_API_SECRET (JWT secret from the AMO API keys page)}"
 
 if command -v web-ext >/dev/null 2>&1; then
   WEB_EXT=(web-ext)
-elif command -v pnpm >/dev/null 2>&1; then
-  WEB_EXT=(pnpm dlx web-ext@10)
 else
   WEB_EXT=(npx --yes web-ext@10)
 fi
 
-VERSION="$(python3 -c 'import json;print(json.load(open("'"$ROOT"'/extension/manifest.json"))["version"])')"
 echo "==> Linting extension $VERSION"
-"${WEB_EXT[@]}" lint --source-dir "$ROOT/extension" --no-input
+"${WEB_EXT[@]}" lint --source-dir "$EXT" --no-input
 
-ARGS=(--source-dir "$ROOT/extension" --channel "$CHANNEL" --artifacts-dir "$ROOT/dist" --no-input)
-if [ "$CHANNEL" = listed ]; then
-  # Listing metadata (name, summary, description, category, licence, reviewer notes).
-  ARGS+=(--amo-metadata "$ROOT/amo-metadata.json" --approval-timeout 0)
-fi
-
-echo "==> Signing ($CHANNEL) through addons.mozilla.org"
-"${WEB_EXT[@]}" sign "${ARGS[@]}"
+echo "==> Signing extension $VERSION (unlisted) through addons.mozilla.org"
+"${WEB_EXT[@]}" sign --source-dir "$EXT" --channel unlisted \
+  --artifacts-dir "$ROOT/dist" --no-input
 
 cat <<MSG
 
-Done. Remember that AMO rejects re-uploads of the same version number:
-bump "version" in extension/manifest.json before signing the next build.
+Done: the signed .xpi is in dist/. Attach it to the v$VERSION GitHub release.
+AMO rejects re-uploads of the same version: bump "version" in
+extension/manifest.json before signing the next build.
 MSG

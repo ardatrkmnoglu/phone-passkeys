@@ -106,7 +106,7 @@ cd phone-passkeys
 ```
 
 Then sign the extension with your own addons.mozilla.org API key
-(`npx web-ext sign --channel=unlisted --source-dir extension`) or load it
+(`./sign.sh`, see [Signing](#signing)) or load it
 temporarily from `about:debugging`, and turn it on for your sites from the
 toolbar icon. After a sign-in or two, check what seccomp logged and enforce it:
 
@@ -231,33 +231,26 @@ Tests of the vendored libwebauthn (including the largeBlob patch):
 - Unsigned extension: Zen needs `xpinstall.signatures.required=false`, or sign it
   yourself through addons.mozilla.org (unlisted).
 
-## Publishing to addons.mozilla.org
+## Signing
 
-Everything an AMO submission needs is in the repo:
-
-- `amo-metadata.json`: listing name, summary, description, category
-  (`privacy-security`), licence (`MPL-2.0`), release notes and reviewer notes.
-- `REVIEWER_NOTES.md`: what reviewers are told (also embedded in the metadata).
-- `assets/listing-icon-128.png` / `-64.png`: listing icons, uploaded in the
-  Developer Hub.
-- `sign.sh`: wraps `web-ext sign`. Credentials come from the AMO API keys page
-  and are read from `WEB_EXT_API_KEY` / `WEB_EXT_API_SECRET` or
-  `~/.config/phone-passkeys/amo.env`. Both may be 1Password secret references
-  (`op://vault/item/field`), resolved with the `op` CLI when the script runs.
+This fork is distributed as an unlisted add-on: AMO signs the package but does
+not publish it. `sign.sh` lints the extension, refuses to run if `extension/`
+has uncommitted changes, and leaves the signed .xpi in `dist/`.
 
 ```sh
-./sign.sh unlisted   # self-distributed: signed .xpi in dist/, nothing published
-./sign.sh listed     # public listing: submits for human review
+./sign.sh
 ```
 
-Before the first upload, settle the two things that cannot change afterwards:
-the add-on ID (`browser_specific_settings.gecko.id` in `extension/manifest.json`)
-and the name. Also replace the placeholder `homepage_url` / repository links with
-the real repository. Every later submission needs a higher `version`.
+Credentials come from the AMO API keys page. The script uses
+`WEB_EXT_API_KEY` / `WEB_EXT_API_SECRET` if they are set, otherwise reads them
+from the GNOME keyring (see the comment at the top of `sign.sh` for the one-time
+`secret-tool store` command), and asks for them as a last resort. Nothing is
+written to disk.
 
-Listed add-ons get a full human review. Reviewers can read the host source in
-`host/` and follow `REVIEWER_NOTES.md`; the extension contains no minified or
-generated code, so no separate source upload is needed.
+AMO accepts each `version` once, so bump it in `extension/manifest.json`
+before signing the next build. The add-on ID
+(`browser_specific_settings.gecko.id`) must stay the same, or Firefox treats
+the next build as a different add-on.
 
 `.github/workflows/ci.yml` builds and tests both parts on every push and, on a
 `v*` tag, attaches a prebuilt host tarball and an unsigned .xpi to a GitHub
@@ -276,9 +269,7 @@ host/deny.toml      cargo-deny policy (advisories, licences, sources)
 tools/              packaging script, host smoke test, page.js and background.js unit tests
 install.sh          build + register (+ package)
 install-apparmor.sh root-owned host copy + AppArmor profile
-sign.sh             sign / submit through addons.mozilla.org
-amo-metadata.json   store listing metadata
-REVIEWER_NOTES.md   notes for AMO reviewers
+sign.sh             sign as an unlisted add-on through addons.mozilla.org
 ```
 
 ## Licence
