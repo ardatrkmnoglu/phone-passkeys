@@ -1,3 +1,4 @@
+web-ext-artifacts/
 host/target/
 dist/
 .amo-upload-uuid
