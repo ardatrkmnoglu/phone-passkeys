@@ -1,7 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-  <rect width="48" height="48" rx="10" fill="#0b57d0"/>
-  <circle cx="19" cy="16" r="7" fill="#fff"/>
-  <path d="M5 39c0-8 6.3-13 14-13 2.8 0 5.4.6 7.5 1.8A9 9 0 0 0 25 33.5V39z" fill="#fff"/>
-  <circle cx="35" cy="27" r="5.5" fill="#fff"/>
-  <path d="M33.2 31.5h3.6V41l-1.8 2-1.8-2 1.3-1.4-1.3-1.3 1.3-1.4-1.3-1.3z" fill="#fff"/>
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0b57d0"/>
+      <stop offset="1" stop-color="#6d28d9"/>
+    </linearGradient>
+  </defs>
+  <rect width="48" height="48" rx="10" fill="url(#g)"/>
+  <circle cx="18" cy="16" r="7" fill="#fff"/>
+  <path d="M4 39c0-8 6.3-13 14-13 2.6 0 5 .5 7 1.5V39z" fill="#fff"/>
+  <path d="M36 19.5l8 3.2v6.3c0 5.6-3.4 9.6-8 11.5-4.6-1.9-8-5.9-8-11.5v-6.3z" fill="#fff"/>
+  <circle cx="36" cy="26.39" r="3.575" fill="url(#g)"/>
+  <path d="M34.83 29.31h2.34v6.18l-1.17 1.3-1.17-1.3.845-.91-.845-.845.845-.91-.845-.845z" fill="url(#g)"/>
+  <circle cx="36" cy="25.48" r="1.04" fill="#fff"/>
 </svg>
