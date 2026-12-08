@@ -1,0 +1,46 @@
+[package]
+name = "phone-passkeys-host-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+phone-passkeys-host = { path = ".." }
+libwebauthn = { version = "0.11.0", features = ["reqwest-related-origins-source"] }
+serde_json = "1"
+serde_cbor_2 = "0.13"
+tokio = { version = "1", features = ["rt"] }
+url = "2"
+
+# Same patched crates as the host itself.
+[patch.crates-io]
+libwebauthn = { path = "../vendor/libwebauthn" }
+btleplug = { path = "../vendor/btleplug" }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "framing"
+path = "fuzz_targets/framing.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "request_prepare"
+path = "fuzz_targets/request_prepare.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ctap_response"
+path = "fuzz_targets/ctap_response.rs"
+test = false
+doc = false
+bench = false
