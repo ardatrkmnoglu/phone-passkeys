@@ -88,7 +88,7 @@ pub fn apply_all(mode: crate::config::SeccompMode) -> Status {
     }
     let seccomp = crate::seccomp::apply(mode);
     if seccomp.active { info!(summary = %seccomp.summary, "seccomp filter applied") } else { warn!(summary = %seccomp.summary, "seccomp filter not applied") }
-    Status { summary: format!("{} · {}", landlock.summary, seccomp.summary), enforced: landlock.enforced }
+    Status { summary: format!("{}. {}", landlock.summary, seccomp.summary), enforced: landlock.enforced }
 }
 
 pub fn apply() -> Status {
